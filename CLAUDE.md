@@ -4,78 +4,60 @@ Guidance for Claude Code (and any agent) when **working on** the animeblip-showr
 
 ## What this is
 
-This repo is the **Animeblip Showrunner skill package** — a set of Python scripts + a
-`SKILL.md` behavior guide, installed into `~/.claude/skills/` and invoked by an agent
-(Claude Code / OpenClaw / etc.). It is **not** a backend service: the scripts wrap HTTP
-calls to Animeblip's REST API (the same endpoints the Animeblip MCP server wraps).
-
-The backend is Animeblip's own service (host `https://studio.animeblip.com`). When you change
-a field, route, or enum here, the matching capability must already be live on the backend —
-otherwise the script call returns 400/404.
+The **Animeblip Showrunner skill package**: a `SKILL.md` behaviour guide, one Python script and a
+few docs, installed into an agent's skills directory. It is **not** a backend service. The script
+is a small client for Animeblip's MCP server (`POST {ANIMEBLIP_BASE_URL}/api/mcp`, JSON-RPC
+`tools/list` and `tools/call`, `Authorization: Bearer ab_…`). The server lives at
+`https://studio.animeblip.com`.
 
 ## Architecture
 
 ```
-SKILL.md            ← behavior contract: when the agent triggers, how it chains scripts, the flow, triage, rules
-README.md           ← user-facing: install, setup, layout
-skill-card.md       ← one-screen command quick-reference
-scripts/_common.py  ← the ONLY shared layer: urllib HTTP + Bearer auth + one api_* wrapper per endpoint
-scripts/*.py        ← one script = one action; thin argparse + _common call + print_json shell
-docs/               ← deep-dive concept docs (triage-rules, cost-model-and-caps)
+skills/animeblip-showrunner-skill/
+  SKILL.md              ← what the agent loads: setup, the script, credits rule, flow, rules. Keep it short.
+  scripts/animeblip.py  ← the only code: tools / call / upload over MCP
+  docs/                 ← longer reference: workflows, triage-rules, cost-model-and-caps
+README.md               ← user-facing: install, setup, layout
+skill-card.md           ← one-screen quick reference
 ```
 
-**Python standard library ONLY.** `_common.py` uses `urllib.request` on purpose — a skill
-installed on a user's machine must not require `pip install`. Never introduce
-requests/httpx/pydantic or any third-party package.
+**Why one MCP client and not one script per endpoint:** every tool, field and limit comes from the
+server's `tools/list`, so new tools work without a skill release and nothing drifts. Do not add
+per-tool scripts or call REST routes directly. Add a script command only when an action cannot be
+done with one `tools/call` (today: `upload`, which also PUTs the file to a signed link).
 
-Each script is the same thin shell:
-1. `sys.path.insert(0, os.path.dirname(__file__))`, then import from `_common`
-2. `argparse` for args
-3. call the `_common` api_* wrapper
-4. `print_json(result)` — the caller (agent) parses stdout
+**Python standard library only.** A skill installed on a user's machine must not need `pip install`.
 
-When you add an API call, **first add an `api_*` wrapper in `_common.py`** (mirror
-`api_send` / `api_create_story`), then write the thin script. Don't let a script build its
-own URL/headers.
+## Rules for edits
 
-## SKILL.md is the source of behavior
+- Tool names, fields, enums and behaviour in SKILL.md and docs must match the live server
+  (`python3 scripts/animeblip.py tools NAME` against the target server). Do not describe anything
+  the server does not do.
+- Keep SKILL.md tight (it is loaded into the agent's context); long material goes in `docs/`.
+- SKILL.md frontmatter must stay valid YAML (the `description` is a `>-` block scalar; a plain
+  scalar with `: ` in it breaks `npx skills add`). Keep `name: animeblip-showrunner-skill`.
+- The customer-facing brand is **Animeblip**. Never use any other product or repo name in this repo.
+- Never print, log or commit an API key.
+- When you change a command or a doc name, update SKILL.md, README.md, skill-card.md and docs/ together.
 
-`SKILL.md` is the agent's runbook — it defines the command table, the instruction-driven
-flow, triage rules, and the rules. **When you change a script's name/args or add a script,
-update SKILL.md's command table AND skill-card.md AND README.md's layout in the same edit**,
-or the agent's behavior drifts from the actual scripts.
+## Design decisions (do not undo without being asked)
 
-## Design decisions (don't undo without being asked)
+- **Instruction-driven, no managed loop.** The agent drives by polling `query_session` and sending
+  `send_message`; end-to-end vs step-by-step is decided by what message is sent.
+- **Credits need the user's yes.** The agent states the expected cost and waits for a yes before any
+  call that can spend (`send_message` that generates media, `generate_audio`).
+- **Spend is bounded by guidance** (~2 retries per scene, ~6 fix messages per episode, then ask).
+- **Auth is an Animeblip API key** from an environment variable. No OAuth in the skill.
 
-- **Instruction-driven, no managed loop.** The agent drives by polling `query_session.py`
-  and sending `send_message.py` — end-to-end vs step-by-step is decided by WHAT message is
-  sent, not a flag. There is deliberately no `run_loop.py` / `showrunner.py` dispatcher /
-  `approve.py` (all removed). Don't reintroduce a forced loop.
-- **Naming mirrors the model:** Story = episode, Series = project. `create_project.py` =
-  new series + episode 1; `create_episode.py` = next episode in an existing series.
-- **Spend is bounded by guidance, not hard caps** (~2 retries/shot, ~6 fix-sends/episode →
-  surface to human). It's judgment, not enforced state.
+## Checks
 
-## Common commands
-
-No lint, no tests, no build. Day-to-day:
+No tests or build. Before handing over a change:
 
 ```bash
-export ANIMEBLIP_API_KEY="ab_…"                       # your Animeblip API key — create one at studio.animeblip.com → API Keys
-export ANIMEBLIP_BASE_URL="https://studio.animeblip.com"   # optional — defaults to prod
-
-python3 scripts/create_project.py --title "Test" --dry-run   # --dry-run never spends
-python3 scripts/query_session.py --story <storyId>
-python3 -m py_compile scripts/*.py                            # the only "test" — must stay clean
+python3 -m py_compile skills/animeblip-showrunner-skill/scripts/animeblip.py
+python3 skills/animeblip-showrunner-skill/scripts/animeblip.py --help
+python3 skills/animeblip-showrunner-skill/scripts/animeblip.py call create_story --args '{"title":"Test"}' --dry-run
+python3 -c "import yaml,sys; t=open('skills/animeblip-showrunner-skill/SKILL.md').read(); print(yaml.safe_load(t.split('---')[1])['name'])"
 ```
 
-`--dry-run` works on every command and never spends credits — use it to verify wiring.
-
-## Conventions
-
-- **Do NOT `git commit`** unless the user explicitly asks.
-- Keep scripts thin — logic that isn't one HTTP call belongs in `_common.py` or `SKILL.md`,
-  not in a script.
-- When refactoring, delete old logic outright (no back-compat) unless the user asks to keep it.
-- After any script rename/removal, grep the whole skill for stale references and update
-  SKILL.md / README.md / skill-card.md / docs together.
+`--dry-run` never sends anything. Do **not** `git commit` unless the user asks.

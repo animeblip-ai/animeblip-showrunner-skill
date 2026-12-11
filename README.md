@@ -1,23 +1,20 @@
 # Animeblip Showrunner — AI video creation skill
 
-Turn a one-line idea into a complete **multi-scene story video** — screenplay → consistent
-characters → consistent elements (locations/props) → scene images → scene videos → final
-cut — in 900+ art styles, as **short videos, films, or episodic series**. This skill lets
-**any AI agent** (Claude Code, Cursor, Gemini CLI, Codex, OpenClaw, …) drive
-[Animeblip](https://animeblip.com)'s production pipeline end-to-end, so it can create
-**high-quality video content at scale** — autonomously, episode after episode.
+Turn a one-line idea into a complete **multi-scene video** — screenplay → consistent characters →
+consistent elements (locations/props) → scene images → scene videos → final cut — in 900+ art
+styles: story videos, anime micro-dramas, **ads and UGC videos from ready presets**, videos for
+**your brand**, and **episodic series**. This skill lets **any AI agent** (Claude Code, Cursor,
+Gemini CLI, Codex, OpenClaw, …) drive [Animeblip](https://animeblip.com)'s production agent
+end-to-end.
 
-> Keywords: AI video generation · text-to-video · image-to-video · anime · vertical
-> micro-drama · storyboard · multi-scene story video · consistent characters · episodic
-> series · faceless video automation · AI showrunner.
+> Keywords: AI video generation · text-to-video · image-to-video · anime · vertical micro-drama ·
+> UGC ad · product ad · storyboard · multi-scene story video · consistent characters · episodic
+> series · AI showrunner.
 
-**How it works:** Animeblip's backend agent owns the full creative pipeline but has **no
-built-in reviewer**. This skill is that reviewer/producer: you send the brief, **poll**
-`query_session` on a cadence, critique the screenplay, and fix failures with **targeted
-single-scene** edits (never full regen), keeping spend bounded.
-
-> You manage and review by polling and sending messages — there is no managed loop, YOU
-> (the agent) drive. The Animeblip agent does the creative generation.
+**How it works:** Animeblip's production agent makes the video. This skill makes your agent its
+producer: it briefs the agent, polls progress, reviews the screenplay and designs, fixes single
+scenes, and delivers the final video. It calls Animeblip's MCP tools through one small Python
+script, so it always has the same tools as the Animeblip MCP server.
 
 ## Install
 
@@ -25,18 +22,17 @@ single-scene** edits (never full regen), keeping spend bounded.
 npx skills add animeblip-ai/animeblip-showrunner-skill
 ```
 
-[`skills`](https://github.com/vercel-labs/skills) is Vercel Labs' cross-platform skill
-installer — it works with Claude Code, Gemini CLI, Codex, Cursor and 40+ other agents.
-Install into a specific agent with `-a`:
+[`skills`](https://github.com/vercel-labs/skills) is Vercel Labs' cross-platform skill installer;
+it works with Claude Code, Gemini CLI, Codex, Cursor and many other agents. Install into a specific
+agent with `-a`:
 
 ```bash
 npx skills add animeblip-ai/animeblip-showrunner-skill -a claude-code
 ```
 
-This drops the skill into `~/.claude/skills/animeblip-showrunner-skill/` (pulled from the public
-GitHub repo). The installable skill lives in `skills/animeblip-showrunner-skill/` inside the repo,
-so `npx skills add` bundles its `SKILL.md` + `scripts/` + `docs/` together. To install from a local
-checkout, copy that folder into your agent's skills dir:
+The installable skill lives in `skills/animeblip-showrunner-skill/` inside the repo, so
+`npx skills add` bundles its `SKILL.md`, `scripts/` and `docs/` together. To install from a local
+checkout, copy that folder into your agent's skills directory:
 
 ```bash
 git clone https://github.com/animeblip-ai/animeblip-showrunner-skill.git
@@ -45,93 +41,66 @@ cp -r animeblip-showrunner-skill/skills/animeblip-showrunner-skill ~/.claude/ski
 
 ## Setup
 
+1. Sign in at [studio.animeblip.com/mcp](https://studio.animeblip.com/mcp) and create a key in the
+   **API Keys** section. It is shown once; keep it secret.
+2. Put it in your environment:
+
 ```bash
-export ANIMEBLIP_API_KEY="ab_…"                            # your Animeblip API key — create one at studio.animeblip.com → API Keys
-export ANIMEBLIP_BASE_URL="https://studio.animeblip.com"   # optional — defaults to prod
+export ANIMEBLIP_API_KEY="ab_..."                         # your Animeblip API key
+export ANIMEBLIP_BASE_URL="https://studio.animeblip.com"  # optional; defaults to this
 ```
 
-`ANIMEBLIP_BASE_URL` defaults to `https://studio.animeblip.com` and rarely needs changing.
-Python 3 stdlib only — no dependencies to install.
+Python 3 standard library only; nothing to install.
 
 ## Usage
 
-Once installed, just describe what you want in your agent — it triggers the skill and
-drives Animeblip for you:
+Describe what you want; the agent picks up the skill:
 
 ```
-Make a vertical anime micro-drama: a wronged heiress returns with the power to expose
-liars — produce the complete final video.
+Make a 45-second vertical anime micro-drama: a wronged heiress returns with the power to expose
+liars. Produce the complete final video.
 ```
 
-The agent then: `create_project.py` → `send_message.py` (your brief) → poll
-`query_session.py` → triage any failures / answer any questions → deliver the final video
-link. To produce a whole series, it loops `create_episode.py` per episode. See
-[SKILL.md](./skills/animeblip-showrunner-skill/SKILL.md) for the full flow.
+The agent reads Animeblip's guide for the job, creates the story with the right settings, tells
+you the expected credit cost and waits for your yes, sends the brief, polls until the final video
+is ready, fixes failed scenes, and gives you the link.
 
-The skill uses **one fixed art style** (the Anime6 preset) for every story — the agent does
-not pick styles. To use a different art style, change it on the website (the storyboard
-editor); there's no `--style` to set here.
+## Credits
+
+Generating images, scene videos, background music and speech uses your Animeblip credits. The
+skill tells the agent to state the expected cost and get your yes before every call that can
+spend, and to stop and ask after a few failed retries. Creating stories, uploading files and
+reading progress are free.
 
 ## Layout
 
 ```
-animeblip-showrunner-skill/                 # the GitHub repo
-├── README.md                       # this file
-├── CLAUDE.md                       # maintainer guidance (conventions for editing this skill)
-├── LICENSE                         # MIT
-├── skill-card.md                   # one-screen command quick-reference
+animeblip-showrunner-skill/              # the GitHub repo
+├── README.md                            # this file
+├── CLAUDE.md                            # maintainer guidance
+├── LICENSE                              # MIT
+├── skill-card.md                        # one-screen quick reference
 └── skills/
-    └── animeblip-showrunner-skill/         # the installable skill (this whole folder installs)
-        ├── SKILL.md                # canonical entry (commands, flow, triage, rules)
+    └── animeblip-showrunner-skill/      # the installable skill
+        ├── SKILL.md                     # what the agent loads: setup, script, flow, rules
         ├── scripts/
-        │   ├── _common.py              # shared REST client + auth
-        │   ├── create_project.py       # new story (ep1 of a new series)
-        │   ├── send_message.py         # send a message verbatim (full brief or one scoped step)
-        │   ├── query_session.py        # one status snapshot (the poll channel)
-        │   ├── get_project_state.py    # scenes + characters[]/elements[] read (the review channel)
-        │   ├── create_episode.py       # next episode in the same series
-        │   └── list_projects.py        # list projects (series) + their episodes — find one to resume
+        │   └── animeblip.py             # MCP client: tools, call, upload
         └── docs/
-            ├── triage-rules.md         # failure classification + Chinese-prompt mitigation
-            └── cost-model-and-caps.md  # what costs money + how to keep spend bounded
+            ├── workflows.md             # step-by-step recipes per job
+            ├── triage-rules.md          # what to do on each poll and failure
+            └── cost-model-and-caps.md   # what costs credits, how to estimate, spend bounds
 ```
 
-Call the per-op script directly, e.g. `python3 scripts/create_project.py …`. `--dry-run`
-works on every command, in any position.
-
-## Flow (instruction-driven — no mode flag)
-
-End-to-end vs step-by-step is decided by **what message you send**, driven by the user's
-request — not a flag. See [SKILL.md](./skills/animeblip-showrunner-skill/SKILL.md) for the full flow.
-
-- **Default — end-to-end (one shot):** `create_project.py` → `send_message.py` with the full
-  brief *plus* an end-to-end line → poll `query_session.py` → deliver. While polling: triage
-  any `failures[]` (one targeted fix), answer any new `messages[]` the agent left, else keep
-  polling.
-- **Per-step (review between steps):** `send_message.py "Write the screenplay only, then stop."`
-  → poll `query_session.py` → read `get_project_state.py` (the review channel — scenes +
-  characters[]/elements[]) → critique → send the next scoped step → repeat through characters →
-  images → videos → final cut.
-- **Manual review:** same per-step cycle, but surface the `get_project_state.py` snapshot to a
-  human and stop until they say continue.
-
-Chain episodes with `create_episode.py --from S`.
-
-## Rules
-
-- The Animeblip agent has **no web search** — research facts yourself before the brief.
-- **One run per story at a time** (`409` = busy → wait, retry).
-- Keep spend bounded — stop after ~2 retries per shot / ~6 fix-sends per episode and surface
-  to the human rather than burning credits; if the user asked for a sign-off, don't skip it.
-- Do not full-regen to fix one shot — name the scene.
-
-See **SKILL.md** for the canonical command reference and **docs/** for one page per
-concept.
+```bash
+python3 skills/animeblip-showrunner-skill/scripts/animeblip.py tools                 # list Animeblip's tools
+python3 skills/animeblip-showrunner-skill/scripts/animeblip.py call list_projects    # call one
+python3 skills/animeblip-showrunner-skill/scripts/animeblip.py call list_projects --dry-run   # show the request only
+```
 
 ## Links
 
-- Animeblip — https://animeblip.com
-- Create your API key — https://studio.animeblip.com (→ API Keys)
+- Animeblip: https://animeblip.com
+- Studio and API keys: https://studio.animeblip.com/mcp
 
 ## License
 

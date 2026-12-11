@@ -1,7 +1,7 @@
 ---
 name: animeblip-showrunner-skill
 description: >-
-  Animeblip Showrunner — create complete AI story videos at scale (screenplay → consistent characters → scene images → scene videos → final cut) in 900+ art styles, as short videos, films, or episodic series. Drives Animeblip's production agent end-to-end, acting as the producer/reviewer it lacks. Use when the user wants AI video generation, a multi-scene story video, a vertical anime micro-drama, an ad/promo, a storyboard, or to auto-produce an episodic series — to create, produce, or review an Animeblip video, episode, or series autonomously. Triggers animeblip, showrunner, AI video generation, text-to-video, story video, micro-drama, storyboard, episodic anime, "produce an episode", "auto-produce a series".
+  Animeblip Showrunner — make complete AI videos with Animeblip's production agent (screenplay, consistent characters and elements, scene images, scene videos, final cut) in 900+ art styles, as story videos, anime micro-dramas, ads and UGC videos from ready presets, brand videos and episodic series. Drives Animeblip end-to-end through its MCP tools with one standard-library Python script, acting as the producer and reviewer. Use when the user wants AI video generation, a multi-scene story video, a micro-drama, an ad or UGC video, a video for their brand, a storyboard, or to produce, review or continue an Animeblip video, episode or series. Triggers animeblip, showrunner, AI video generation, text-to-video, story video, micro-drama, UGC ad, product ad, storyboard, episodic anime, "produce an episode", "auto-produce a series".
 user-invocable: true
 metadata:
   {
@@ -15,134 +15,110 @@ metadata:
 
 # Animeblip Showrunner
 
-Animeblip's backend production agent owns the full pipeline (**screenplay → characters →
-elements → scene images → scene videos → BGM → final cut**) but has **no built-in
-reviewer**. Your job is to be that reviewer/producer: send the brief, **poll**
-`query_session` on a cadence, critique the screenplay, and fix failures with **targeted
-single-scene** edits (never full regen) — keeping a lid on spend. (See **Pipeline &
-workflow modes** below — the elements step and whether scene images are even needed
-depend on the story's `videoWorkflow`.)
-
-You manage and review by polling and sending messages — there is no managed loop; YOU
-(the agent) drive. The Animeblip agent does the creative generation.
+Animeblip's production agent makes the whole video: screenplay → characters → elements
+(locations, props) → scene images → scene videos → background music → final cut. You are its
+producer: brief it, poll it, review what it made, fix single scenes, deliver. Every action is
+an Animeblip MCP tool, called through one script.
 
 ## Setup
 
 ```bash
-export ANIMEBLIP_API_KEY="ab_…"                       # your Animeblip API key — create one at studio.animeblip.com → API Keys
-export ANIMEBLIP_BASE_URL="https://studio.animeblip.com"   # optional — defaults to prod
+export ANIMEBLIP_API_KEY="ab_..."                         # studio.animeblip.com/mcp → "API Keys". Never print it.
+export ANIMEBLIP_BASE_URL="https://studio.animeblip.com"  # optional; change only to test another server
 ```
 
-Python stdlib only. Call the per-op script directly, e.g. `python3 {baseDir}/scripts/create_project.py`,
-`scripts/send_message.py`, `scripts/query_session.py`. `--dry-run` works on any command (nothing
-that spends credits runs). Deep-dive docs live in `{baseDir}/docs/` (triage-rules,
-cost-model-and-caps); this file stays the canonical command reference.
+## The script
 
-## Cost model (read first)
+```bash
+A={baseDir}/scripts/animeblip.py
+python3 $A tools                                      # every tool, one line each
+python3 $A tools create_story                         # full description + input schema of one tool
+python3 $A call create_story --args '{"title":"..."}' # call a tool, prints its result
+python3 $A upload ./hero.png --story S                # local image/video → assetId (--brand B optional)
+```
 
-`generate_motion` (scene video) is the **expensive** op. NEVER full-regen — every fix
-names the single failing scene so the agent uses `withReference` targets. Keep spend
-bounded: as a rule of thumb stop after ~**2 retries per shot** / ~**6 fix-sends per
-episode** and surface to the human rather than burning credits in a retry spiral.
-(See docs/cost-model-and-caps.md.)
+- Tool names may drop the `animeblip_` prefix. Large arguments: `--args-file args.json` (or `--args -` for stdin).
+- Shorthand below: `tool {"field"}` means `python3 $A call tool --args '{"field": ...}'`; arguments always go in `--args`.
+- `--json` prints the whole result; `query_session` then also has `structuredContent` with `storyId`,
+  `chatSessionId`, `state`, `finalVideoUrl`, `finalVideoStatus`, `toolLogsSummary`, `failures`, `messages`, `cursor`.
+- `--dry-run` prints the request and sends nothing.
+- Exit code 1 = the tool ran and reported an error (e.g. story not found). Exit code 2 = the request
+  failed: invalid arguments, unknown tool, bad key, network or server error.
+- Read a tool's description (`tools NAME`) before its first use: it is the source of truth for fields and limits.
 
-## Commands
+## Start every job with its guide
 
-| Command | Purpose |
+`python3 $A call get_guide --args '{"topic":"story-video"}'` and follow it. Topics: `story-video`
+(story, ad, UGC, series), `brand-setup`, `research` (brand research with your own web tools),
+`content-factory` (videos made in code), `publish` (Instagram through Meta's API; Animeblip does not post).
+
+## Credits: say the cost, get a yes, then spend
+
+Credits are charged when media is generated: images, scene videos, background music and speech.
+The calls that can spend are `send_message` (whenever the message lets the agent generate media)
+and `generate_audio`. Before either:
+
+1. `get_project_state` → its `Credits:` line gives the balance, video credits per second and image credits each.
+2. Estimate: seconds of video × video credits/sec + images × image credits (each new character and
+   element image, plus one per scene in an image-based workflow). On a new, empty story the
+   `Video workflow` line is not shown yet: quote both totals, with and without one image per scene.
+   Background music is extra and not priced by the tools. `generate_audio` states its price in its description.
+3. Tell the user the estimate and the balance and wait for an explicit yes. `Credits: unknown` means
+   the balance could not be read: give the estimate, say so, and still wait for the yes. Every
+   regeneration is a new charge: ask again before a fix that regenerates media.
+
+Stories made through MCP skip Animeblip's per-video confirmation, so the user's yes is the only gate.
+No tool stops a run once it has started. Details: `docs/cost-model-and-caps.md`.
+
+## Make a video (default flow)
+
+1. Look: `list_art_styles {"search":"<look words>"}` → pick an `id`, or `create_art_style` from the user's images. Omitted = Anime6.
+2. `create_story` with `title`, `idea`, `artStyleId`, `aspectRatio`, `languageCode` and always
+   `videoType`, `targetDuration`, `vibe` (see Rules: unset ones make the agent pause on a card you cannot answer).
+3. `get_project_state` → estimate → the user's yes.
+4. `send_message {"storyId","message"}`: the brief, ending with "Produce the complete final video
+   end-to-end — don't stop for input." Keep the returned `chatSessionId`.
+5. Poll `query_session {"storyId","chatSessionId","afterSeq": <cursor>}` every ~60 s, no faster. Pass 0
+   while the returned `cursor` is null (never pass null: it is rejected).
+   A full video takes 10-30 minutes. Act on each poll per `docs/triage-rules.md`.
+6. Deliver the final video URL and the editor link.
+
+## Other jobs (steps and examples: `docs/workflows.md`)
+
+| Job | Tools |
 |---|---|
-| `create_project.py --title T --idea … --aspect 9:16` | New **project (series)** + its **episode 1 (story)** → storyId. (Story = episode, Series = project.) **Art style is fixed to the Anime6 preset** — do NOT pass a style; to change it, the user updates it on the website (the storyboard editor). |
-| `send_message.py --story S --message "…"` | Send a message **verbatim** (nothing appended). Scope is up to you: a full end-to-end brief, or a single step like "Write the screenplay only, then stop." |
-| `query_session.py --story S [--after-seq N]` | One status read: state / progress / `finalVideoUrl` / structured `failures[]` ({op, scene, error}) / new chat `messages[]` since the cursor + the next `cursor`. Pass `--after-seq` (0 first time, then the returned cursor) to read the agent's new questions/replies — so a pause-to-ask isn't mistaken for idle. This is your **poll channel**. |
-| `get_project_state.py --story S` | Project-state read — the **review channel** (the SAME state the agent sees). Top-level: `videoWorkflow` + `artStyleName` + `aspectRatio`. `scenes[]` { order, visualDescription, characterKeys, elementKeys, durationSec, startSec, hasImage, hasMotion, imageUrl, videoUrl }. `characters[]` { key, name, description, appearance, status, hasUploadedRefs, imageUrl }. `elements[]` { key, name, type (location/prop), description, status, imageUrl }. `episodes[]` (series manifest). **`hasImage`/`hasMotion` are true ONLY for a READY asset** — a failed/blocked generation still leaves a record, so confirm success with `imageUrl != null` / `videoUrl != null`, and if a scene has no `videoUrl` check `query_session` `failures[]` for why (e.g. copyright). Use `description`/`appearance`/`status` to critique the actual designs; `videoWorkflow` decides which steps are needed (see **Pipeline & workflow modes**). |
-| `create_episode.py --from S` | Next episode in the SAME series (reuses characters) |
-| `list_projects.py [--limit N] [--cursor C]` | List projects (**series**) on the account, each with its full `episodes[]` ({order, storyId}) + `nextCursor` — use it to find a story to resume, or the latest episode's storyId to chain the next from. |
+| Ad or UGC from a preset | `list_presets` → `list_presets {"presetId"}` → `create_story {"presetId","targetDuration","vibe"}` (+ `brandId`, `characters`, `elements`) → flow from step 3 |
+| Remake the user's own video | `upload` the video → `create_story {"referenceAssetId"}`; `videoType: "ad_multiplier"` remakes it closely |
+| Video for a brand | new brand: guide `brand-setup`; existing: `list_brands` → `create_story {"brandId"}`; a product's image goes in as a `prop` element |
+| Next episode of a series | `create_episode {"fromStoryId"}` (optional `targetDuration`, `vibe`) → flow from step 3 |
+| Use the user's files | `upload` → assetId; new story: `characters[]` / `elements[]` in `create_story`; existing story: images in `send_message` `attachmentAssetIds`, a video by naming its assetId in the message |
+| Resume earlier work | `list_projects` → storyId |
+| Get files | `list_assets {"storyId","mediaType":"video"}` (or `image`, `motion`, `audio`) |
 
-## Pipeline & workflow modes (know this before you plan steps)
+## Review and fix
 
-The backend pipeline is:
-
-**Screenplay → Characters → Elements → Scene Images → Scene Videos → BGM → Final Video**
-
-- **Screenplay** creates the scenes AND the character *data* (names/descriptions) and each scene's `elementKeys` — but it does **not** create element data or any images.
-- **Characters** = generate the character images (data already exists from the screenplay).
-- **Elements** = the location/prop reference images (create the element data, then generate its image). This is a **real, required step** for a complete video even if the user never named locations/props — don't skip it. Locations render 16:9, props 1:1.
-- **Scene Images** — REQUIRED or OPTIONAL depending on `videoWorkflow` (see below).
-- **Scene Videos** then **BGM** (background music, optional) then **Final Video**.
-- **Audio/narration is baked into the video** — there is no separate audio step. Don't ask for one.
-
-**`videoWorkflow` (read it from `get_project_state`) decides whether scene images are needed:**
-
-- **`reference`** → scene videos run off the character + element reference images, so **scene images are OPTIONAL**. Do NOT generate scene images as a prerequisite; only make a still if the user explicitly asks for one.
-- **`start-frame`** → each scene's image **is the single first frame** of its video → **generate the scene image before its video**.
-- **`storyboard-grid`** → each scene's image is a **2×2 multi-panel composite** that becomes the opening frame → **generate the scene image before its video**.
-- For **both image-based modes**, always make sure a scene has an image before asking for its video (or it silently falls back to reference-to-video and loses the chosen look).
-
-## Flow — instruction-driven (there is no mode flag)
-
-Whether you run the whole pipeline in one shot or drive it step-by-step is decided by
-**what message you send**, driven by the user's request. `query_session.py` is your
-poll channel — it also returns the agent's new `messages[]` (so you can answer a question
-it pauses to ask) and recovers `failures[]` even after the run clears; `get_project_state.py`
-is your review read — scenes **and** the series characters[]/elements[] with their design images.
-
-**DEFAULT — end-to-end (one shot).** The "just make the video" case. Send the full brief
-*with* an end-to-end instruction, then poll to delivery:
-
-```
-1. create_project.py  → storyId                         (ep1; ep2+ use `create_episode.py --from <prevStory>`)
-2. send_message.py --story S --message "<full brief>. Produce the complete final video
-   end-to-end — do not stop for input."
-3. query_session.py --story S   (poll ~every 60s)     → until the final video URL appears
-```
-
-While polling: if `failures[]` is non-empty, triage and send ONE targeted fix; if the agent
-left new `messages[]` (a question), answer it via `send_message.py`; otherwise keep polling.
-
-**PER-STEP — you self-review between steps.** When the user wants you to review as you go
-(or the brief is risky/expensive). You scope each step and inspect before paying for the next:
-
-```
-1. send_message.py --story S --message "Write the screenplay only, then stop."
-2. query_session.py --story S       (poll until idle)
-3. get_project_state.py --story S   → read each scene (visualDescription / characterKeys /
-                                      imageUrl) AND the characters[]/elements[]
-                                      ({ key, name, imageUrl }); critique scenes and designs
-4. send_message.py --story S --message "<edits, or: looks good — now generate the character images, then stop>"
-5. repeat step 2–4 through: characters → elements → scene images (ONLY if `videoWorkflow`
-                                      is image-based; skip for `reference`) → scene videos → BGM → final cut
-```
-
-**MANUAL review — pause for a human.** Same per-step loop, but after each step SURFACE the
-`get_project_state.py` snapshot to the human and STOP until they say continue, before sending
-the next scoped step.
-
-## Triage rules (apply these whenever you handle a failure)
-
-These are guidance you apply with judgment, not rigid rules:
-
-- `batch_failed` + content/policy/copyright/moderation wording → **REWORD** that shot's prompt
-  (don't just retry it unchanged). Reword to clear the flag **without changing the characters,
-  their emotions, or the storyline** — keep the beat, change only the phrasing. Examples of how
-  to reword (pick what fits; not a fixed recipe): soften/replace the flagged words, make it less
-  explicit, or re-send that one shot's prompt **translated into Chinese** (the content checker
-  behaves differently on Chinese prompts and often passes one the English version fails).
-- `batch_failed` otherwise → **RETRY** just the affected scene(s).
-- `agent_processing` / `batch_running` → keep polling (every ~60s, no faster).
-- final video URL present → deliver it (and, if the user wants a human sign-off before publish
-  or the next episode, surface it and STOP until they approve).
-- **Keep spend bounded:** stop after ~2 retries per shot / ~6 fix-sends per episode and surface
-  to the human rather than burning credits in a retry spiral.
-
-## Scheduling (unattended)
-
-Host as a Claude Code scheduled routine (cron). Each wake does ONE poll-and-act step; a
-`409 busy` just means a run is still in progress, so exit and let the next tick resume. If
-the user wants a human sign-off, a wake that finds an unapproved final video does nothing
-but notify.
+- Review as you go when the brief is risky or the user asks: send "Write the screenplay only, then
+  stop.", poll until idle, read `get_project_state`, critique, then send the next scoped step.
+  This mode puts screenplay approval before any image or video spend; the default flow does not.
+- A scene's image or video exists only when its `imageUrl` / `videoUrl` is set. `hasImage` / `hasMotion` alone prove nothing.
+- `videoWorkflow`: `reference` → scene images are optional; `start-frame` / `storyboard-grid` → each scene needs its image before its video.
+- Fix one scene by naming it ("regenerate scene 3's video: ..."). Never regenerate everything for one bad shot.
 
 ## Rules
 
-- The Animeblip agent has NO web search — research facts yourself before writing the brief.
-- One run per story at a time (`409` = busy → wait, retry).
-- NEVER bypass the spend guidance to "just finish it"; if the user asked for a human sign-off, don't skip it.
-- Do not full-regen to fix one shot — name the scene.
+- The production agent has no web search: research facts yourself and put them in the brief.
+- Setup card: if `videoType`, `targetDuration` or `vibe` is unset, the agent shows the user a setup
+  card and waits up to 1 hour. You cannot see or answer it, and the chat stays busy. Set all three at
+  `create_story`, and end one-shot briefs with "don't stop for input".
+- Chats: each chat runs one agent turn at a time. Busy → wait and retry. Without `chatSessionId` a
+  message may go to another chat, which does not see earlier messages; to answer the agent, use the same `chatSessionId`.
+- Length: an N-second video gets the smallest `targetDuration` above N (30 s → `<1m`). `<15s` and `<30s`
+  are one scene: use them only when N fits in one scene of the max scene length that
+  `get_project_state` shows. Let the agent split scenes; if you write them yourself, aim for ~80% of that max each.
+- Spend bounds: ~2 retries per scene, ~6 fix messages per episode, then stop and ask the user.
+- Never print, log or commit the API key.
+
+## Unattended (cron)
+
+Each wake does one poll-and-act step. Keep `storyId`, `chatSessionId` and `cursor` between wakes.
+A busy chat means the run is still going: exit and let the next wake continue. Spending still needs the user's yes.

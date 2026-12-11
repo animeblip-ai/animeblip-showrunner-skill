@@ -1,60 +1,52 @@
 # Triage rules
 
-On every poll you turn a status snapshot into one decision. It consumes the
-**structured `failures[]`** that `query_session` returns — each entry is
-`{op, scene, error}` — so triage targets the exact failed shots instead of guessing from prose.
-**You classify each failure yourself by reading its `error` text** (there is no server-side
-content flag); the rules below are judgment, not a fixed recipe.
+Each poll of `query_session` becomes one decision. Poll with the `chatSessionId` that
+`send_message` returned and `afterSeq` = the `cursor` from your previous poll, so new agent messages
+come back too. Pass 0 the first time and while `cursor` is null (it is null until the chat has
+messages); `afterSeq: null` is rejected. Use `--json` to read the same data as `structuredContent`:
+
+```
+{ storyId, chatSessionId, state, finalVideoUrl, finalVideoStatus, toolLogsSummary,
+  failures: [{ op, scene, error }], messages: [{ role, text, sequenceNumber }], cursor }
+```
+
+`state` is one of `agent_processing` (the agent is planning), `batch_running` (media is being
+generated), `batch_failed` (a step failed), `idle` (nothing running).
 
 ## Decisions
 
-| Snapshot | Decision | Action |
+| Snapshot | Action |
+|---|---|
+| `agent_processing` or `batch_running`, or `finalVideoStatus` is `generating` | Keep polling every ~60 s |
+| `finalVideoUrl` set and nothing running | Done: deliver it (or show it to the user first if they asked to sign off) |
+| `failures[]` not empty | Classify each failure below; send ONE targeted fix message |
+| New `messages[]` from the agent (`role: "assistant"`) | Usually the agent is asking something: answer with `send_message` in the same `chatSessionId`, then poll with the new `cursor` |
+| `idle`, no video, no question | The step finished and the agent waits for your next instruction: send the next step, or stop and report |
+| `agent_processing` for a long time with no progress, and `videoType`, `targetDuration` or `vibe` unset | The agent is waiting on a setup card the skill cannot answer (it waits up to 1 hour). Tell the user to answer it in the editor |
+
+`failures[]` survive the end of a run: once the session clears, they are read from the chat's last batch.
+
+## Classifying a failure
+
+`op` is the step that failed (e.g. `generate_motion` = scene video, `generate_scene_images`,
+`generate_character_images`, `generate_element_images`, `generate_final_video`, `generate_music`,
+`screenplay_creation`). `scene` names the target when there is one. Read `error` and decide:
+
+| `error` says | Action | Counts toward the retry cap |
 |---|---|---|
-| `finalVideoUrl` present | `done` | Deliver it (surface for human sign-off if the user asked) |
-| `failures[]` non-empty | `fail` | Read each `error`; mind the spend ceiling; send ONE targeted fix for the named shots |
-| `messages[]` has a new assistant message | `asked` | The agent is asking something — answer it via `send_message`, then poll with the new `cursor` |
-| `agent_processing` / `batch_running` | `running` | Keep polling (~60s) |
-| else (idle, no final video, no question) | `idle` | The step finished and the agent is awaiting your next instruction — send the next step, or surface and stop |
+| "A screenplay change is still running on this story" or "Another chat on this story is working" | Wait, then send the same request again. Do not reword | No |
+| "Not enough credits" | Stop and tell the user (nothing was charged for it) | No |
+| The prompt, image or video was blocked, flagged, not allowed, or a copyright or content issue | Stop and tell the user which scene was blocked and why | No |
+| Timeout, provider or server error, anything else | Retry that scene only | Yes |
 
-## Reading the message tail (`afterSeq` / `cursor`)
+## Targeted, never everything
 
-`query_session` returns new chat messages since your cursor: pass `afterSeq` (0 first time,
-then the `cursor` from the previous poll). Each message is `{role, text, sequenceNumber}`. This
-is how you catch the agent **pausing to ask a question** — without it, an `idle` snapshot with
-no video looks like a silent stall. Track the max `sequenceNumber` you've seen and pass it back.
+Every fix names the exact scene(s) from `failures[]`, so only those are regenerated and the final
+video is re-assembled. Never ask for a full regeneration to fix one scene. Each regeneration costs
+credits: see [cost-model-and-caps.md](./cost-model-and-caps.md).
 
-## Classifying a failure from its `error`
+## Chats and busy errors
 
-Read the `error` string and decide:
-
-- **Looks like content/policy/moderation/copyright** (the text says the prompt/image/video was
-  blocked, not allowed, flagged, etc.) → don't retry as-is; **reword** it (ladder below).
-- **Looks transient/provider** (timeout, 5xx, a param error) → **retry** just the affected scene(s).
-
-## Content/copyright mitigation ladder
-
-When a shot reads as content/copyright-blocked, reword the prompt to clear it **without
-changing the characters, their emotions, or the storyline** — keep the beat, change only the
-phrasing. These are examples to apply with judgment, **not a fixed recipe**:
-
-1. **Attempt 1 — policy-safe English rewrite.** Reword ONLY the flagged shots' prompts:
-   soften/replace the flagged words, make it less explicit, keep the story beat. Other shots
-   are untouched.
-2. **Attempt ≥2 — Chinese-prompt re-send.** If a shot stays flagged after the rewrite, re-send
-   ONLY that shot's prompt **translated into Chinese** (same scene, action, framing). The
-   content checker behaves differently on Chinese prompts and often passes one the English
-   version fails. Still inside the per-shot retry cap.
-
-## Targeted, never full-regen
-
-Every fix names the **exact** failed shots (from the structured `failures[]`) so the agent
-regenerates only those (via `withReference` targets) and re-assembles — it never re-runs shots
-that already succeeded. Motion is the expensive op; this is the core cost lever. See
-[cost-model-and-caps.md](./cost-model-and-caps.md).
-
-## Failures survive a session clear
-
-`failures[]` comes from the live session's todos while a batch is `batch_failed`; once the
-session is cleared (a new run starts, or a hard terminal cleanup), the server **falls back to
-the latest finalized Batch doc**, so a halted run still reports its failures instead of going
-silent. If even that is empty and state is `idle`, treat it as `idle` (nothing to fix).
+Each chat runs one agent turn at a time. `send_message` to a busy chat returns a `Busy:` error: wait
+and retry. Without `chatSessionId`, a message goes to the story's main chat, or to another idle chat
+while the main one is busy; that other chat does not see earlier messages, so restate the context.

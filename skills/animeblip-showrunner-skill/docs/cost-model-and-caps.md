@@ -1,33 +1,50 @@
-# Cost model and keeping spend bounded
+# Credits and keeping spend bounded
 
-## What costs money
+## What costs credits
 
-`generate_motion` (scene video) is the **expensive** op. Scene images cost less;
-screenplay/text is cheap. The whole approach exists to avoid re-paying for motion:
+Credits are charged when media is generated, at the moment each item starts:
 
-- **Never full-regen.** Every fix names the single failing scene so the agent
-  regenerates only that shot (via `withReference` targets) and re-assembles the cut.
-- **Review before you pay.** Drive the pipeline step-by-step (screenplay only → review via
-  `get_project_state.py` → then images/video) when the brief is risky or expensive, so you
-  approve the screenplay **before** any image/video spend.
+| Media | Price comes from |
+|---|---|
+| Scene video | the story's video model: credits per second × seconds of video |
+| Image (character, element, scene, sidebar image) | the story's image model: credits per image |
+| Background music | a fixed price per track (not shown by the tools) |
+| Speech (`generate_audio`) | credits per started 1,000 characters, stated in the tool's description |
 
-## Spend ceiling (rule of thumb)
+Creating stories, episodes, brands, products and art styles, uploading files, and every read
+(`get_project_state`, `query_session`, `list_*`, `get_*`) do not charge credits.
 
-| Guard | Value | Meaning |
-|---|---|---|
-| retries per shot | ~**2** | Targeted regen attempts for any single scene/op |
-| fix-sends per episode | ~**6** | Total fix-sends per episode |
+So the calls that can spend are `send_message` (when the message lets the agent generate media)
+and `generate_audio`. Prices differ per model and change over time: never quote a number from
+memory, read it.
 
-These are not hard-enforced by any loop — YOU keep track while polling. When you hit them,
-**STOP and surface to the human** instead of sending another fix: a stuck episode needs a
-human, not more spend. Do not keep retrying to "just finish" an episode — that's how a retry
-spiral burns credits.
+## Estimate, tell, ask
 
-## Targeted, never full-regen
+1. `get_project_state` prints `Credits: <balance> | Video: <n> credits/sec | Image (<model>): <n> credits each`.
+   It also names the video model and its max scene length. These show even before any scene exists;
+   `Credits: unknown` means the balance could not be read.
+2. Estimate the message you are about to send:
+   - video: total seconds (from `targetDuration` or your script) × video credits/sec;
+   - images: one per new character and element, plus one per scene when `videoWorkflow` is
+     `start-frame` or `storyboard-grid`, × image credits. On a new, empty story the `Video workflow`
+     line is not printed yet: quote both totals, with and without one image per scene;
+   - say that background music comes on top and is not priced by the tools.
+3. Tell the user the estimate and the balance in one or two lines and wait for an explicit yes.
+   If the estimate is above the balance, say so before anything else. If the balance is unknown,
+   give the estimate, say the balance could not be read, and still wait for the yes.
+4. A fix that regenerates media is a new charge: estimate and ask again.
 
-- A failing shot is identified by its exact `op:scene` (from the structured `failures[]`),
-  so you re-send only that shot — never re-run shots that already succeeded.
-- Bound total fix-sends per episode regardless of which shots failed.
+Stories made through MCP auto-approve video generation, and no tool stops a run once it has
+started, so the user's yes before `send_message` is the only gate.
 
-Combined with surfacing to the human at the ceiling, the worst case for a stuck episode
-stays bounded and visible.
+Not enough credits: the item is not charged and its failure in `failures[]` reads "Not enough
+credits: this needs N credits." Tell the user; do not retry.
+
+## Keep spend bounded
+
+- The gate is always the user's yes on the estimate. Reviewing the screenplay before any image or
+  video spend is optional: use per-step mode ([workflows.md](./workflows.md)) when the brief is risky
+  or the user asks; the default flow produces end-to-end after the yes.
+- Fix by naming the scene; never regenerate everything for one bad shot.
+- About 2 retries per scene and about 6 fix messages per episode, then stop and ask the user.
+  You keep the count; nothing enforces it.
